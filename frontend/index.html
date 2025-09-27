@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Project Synapse - Classroom Beacon</title>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@latest/build/qrcode.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            color: white;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .room-info {
+            font-size: 1.2em;
+            opacity: 0.9;
+        }
+
+        .beacon-container {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            text-align: center;
+            min-width: 400px;
+            color: #333;
+        }
+
+        #qrcode {
+            margin: 20px 0;
+            display: flex;
+            justify-content: center;
+        }
+
+        .nonce-display {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #667eea;
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            border-left: 4px solid #667eea;
+        }
+
+        .status-indicators {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 20px;
+        }
+
+        .indicator {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .indicator-light {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #ddd;
+        }
+
+        .indicator-light.active {
+            background: #28a745;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        .instructions {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+            padding: 20px;
+            margin-top: 30px;
+            max-width: 600px;
+        }
+
+        .timer {
+            font-size: 0.9em;
+            color: #666;
+            margin-top: 10px;
+        }
+
+        .audio-status {
+            margin-top: 15px;
+            padding: 10px;
+            background: #e8f5e8;
+            border-radius: 8px;
+            color: #2d5a2d;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🎯 Project Synapse</h1>
+        <div class="room-info">Classroom Beacon - Room 101</div>
+    </div>
+
+    <div class="beacon-container">
+        <h2>🔄 Live Attendance Challenge</h2>
+
+        <div id="qrcode"></div>
+
+        <div class="nonce-display" id="nonceDisplay">
+            Loading challenge...
+        </div>
+
+        <div class="timer" id="timer">
+            Next refresh in: <span id="countdown">1</span>s
+        </div>
+
+        <div class="audio-status" id="audioStatus">
+            🔊 Ultrasonic beacon: Initializing...
+        </div>
+
+        <div class="status-indicators">
+            <div class="indicator">
+                <div class="indicator-light" id="qrLight"></div>
+                <span>QR Active</span>
+            </div>
+            <div class="indicator">
+                <div class="indicator-light" id="audioLight"></div>
+                <span>Audio Active</span>
+            </div>
+            <div class="indicator">
+                <div class="indicator-light" id="syncLight"></div>
+                <span>Synchronized</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="instructions">
+        <h3>📱 For Students:</h3>
+        <ul>
+            <li>Open the Synapse app on your phone</li>
+            <li>Tap "Mark Attendance"</li>
+            <li>Point your camera at the QR code above</li>
+            <li>Stay close to receive the ultrasonic signal</li>
+            <li>Get instant attendance confirmation!</li>
+        </ul>
+        <p><strong>Note:</strong> You must be physically present in the classroom. Screenshots or recordings won't work! 🛡️</p>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8000';
+        const ROOM_ID = '101';
+
+        let audioContext;
+        let oscillator;
+        let isAudioActive = false;
+        let currentNonce = '';
+        let countdownInterval;
+        let refreshInterval;
+
+        // Frequency mapping for FSK (Frequency Shift Keying)
+        const FREQ_MAP = {
+            'A': 18000, 'B': 18100, 'C': 18200, 'D': 18300, 'E': 18400,
+            'F': 18500, 'G': 18600, 'H': 18700, 'I': 18800, 'J': 18900,
+            'K': 19000, 'L': 19100, 'M': 19200, 'N': 19300, 'O': 19400,
+            'P': 19500, 'Q': 19600, 'R': 19700, 'S': 19800, 'T': 19900,
+            'U': 20000, 'V': 20100, 'W': 20200, 'X': 20300, 'Y': 20400, 'Z': 20500,
+            '0': 17000, '1': 17100, '2': 17200, '3': 17300, '4': 17400,
+            '5': 17500, '6': 17600, '7': 17700, '8': 17800, '9': 17900
+        };
+
+        async function initializeAudio() {
+            try {
+                // Create audio context
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+                // Resume context if suspended (required by many browsers)
+                if (audioContext.state === 'suspended') {
+                    await audioContext.resume();
+                }
+
+                updateStatus('audioStatus', '🔊 Ultrasonic beacon: Ready');
+                document.getElementById('audioLight').classList.add('active');
+                return true;
+            } catch (error) {
+                console.error('Audio initialization failed:', error);
+                updateStatus('audioStatus', '❌ Audio not available');
+                return false;
+            }
+        }
+
+        function playUltrasonicSequence(nonce) {
+            if (!audioContext || !nonce) return;
+
+            // Stop any existing oscillator
+            if (oscillator) {
+                oscillator.stop();
+            }
+
+            // Create new oscillator
+            oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            // Connect audio nodes
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            // Set low volume (ultrasonic is mostly inaudible anyway)
+            gainNode.gain.setValueAtTime(0.1, audioContext.currentTime);
+
+            // Play frequency sequence for the nonce
+            let time = audioContext.currentTime;
+            const charDuration = 0.1; // 100ms per character
+
+            for (let i = 0; i < nonce.length; i++) {
+                const char = nonce[i];
+                const frequency = FREQ_MAP[char] || 19000; // Default frequency
+
+                oscillator.frequency.setValueAtTime(frequency, time);
+                time += charDuration;
+            }
+
+            // Start and schedule stop
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(time);
+
+            // Create new oscillator for next sequence
+            setTimeout(() => {
+                playUltrasonicSequence(currentNonce);
+            }, nonce.length * charDuration * 1000 + 100);
+
+            updateStatus('audioStatus', `🔊 Broadcasting: ${nonce}`);
+            isAudioActive = true;
+        }
+
+        async function fetchChallenge() {
+            try {
+                console.log('Fetching challenge from:', `${API_BASE}/challenge/${ROOM_ID}`);
+                const response = await fetch(`${API_BASE}/challenge/${ROOM_ID}`);
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                console.log('Received challenge data:', data);
+
+                if (!data.nonce) {
+                    throw new Error('Invalid response: missing nonce');
+                }
+
+                currentNonce = data.nonce;
+
+                // Generate QR code
+                const qrContainer = document.getElementById('qrcode');
+                qrContainer.innerHTML = '';
+
+                // Create canvas element
+                const canvas = document.createElement('canvas');
+                qrContainer.appendChild(canvas);
+
+                await QRCode.toCanvas(canvas, currentNonce, {
+                    width: 200,
+                    margin: 2,
+                    color: {
+                        dark: '#333333',
+                        light: '#ffffff'
+                    }
+                });
+
+                // Update display
+                document.getElementById('nonceDisplay').textContent = `Current Challenge: ${currentNonce}`;
+
+                // Start audio broadcast
+                playUltrasonicSequence(currentNonce);
+
+                // Update indicators
+                document.getElementById('qrLight').classList.add('active');
+                document.getElementById('syncLight').classList.add('active');
+
+                console.log('Challenge updated:', currentNonce);
+
+            } catch (error) {
+                console.error('Failed to fetch challenge:', error);
+                updateStatus('nonceDisplay', `Error: ${error.message}`);
+            }
+        }
+
+        function updateStatus(elementId, message) {
+            document.getElementById(elementId).textContent = message;
+        }
+
+        function startCountdown() {
+            let seconds = 1;
+            countdownInterval = setInterval(() => {
+                document.getElementById('countdown').textContent = seconds;
+                seconds--;
+
+                if (seconds < 0) {
+                    seconds = 1;
+                }
+            }, 1000);
+        }
+
+        async function initialize() {
+            updateStatus('nonceDisplay', 'Initializing beacon...');
+
+            // Initialize audio
+            const audioReady = await initializeAudio();
+
+            // Start challenge cycle
+            await fetchChallenge();
+
+            // Set up refresh interval (every 1 second as specified)
+            refreshInterval = setInterval(fetchChallenge, 1000);
+
+            // Start countdown timer
+            startCountdown();
+
+            updateStatus('audioStatus', audioReady ? '🔊 Ultrasonic beacon: Active' : '❌ Audio unavailable');
+        }
+
+        // Handle audio context resume on user interaction
+        document.addEventListener('click', async () => {
+            if (audioContext && audioContext.state === 'suspended') {
+                await audioContext.resume();
+                updateStatus('audioStatus', '🔊 Ultrasonic beacon: Resumed');
+            }
+        });
+
+        // Initialize when page loads
+        document.addEventListener('DOMContentLoaded', initialize);
+
+        // Cleanup on page unload
+        window.addEventListener('beforeunload', () => {
+            if (oscillator) oscillator.stop();
+            if (countdownInterval) clearInterval(countdownInterval);
+            if (refreshInterval) clearInterval(refreshInterval);
+        });
+    </script>
+</body>
+</html>
